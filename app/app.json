@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "Doyer",
+    "slug": "doyer",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.doyer.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#FFF7EA",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.doyer.app"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single",
+      "bundler": "metro",
+      "name": "Doyer",
+      "shortName": "Doyer",
+      "themeColor": "#FF8A1F",
+      "backgroundColor": "#FFF7EA"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-font"
+    ],
+    "scheme": "doyer",
+    "backgroundColor": "#FFF7EA",
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "doyer",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "../app/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/proof/*", "/__scheduled"]
+  },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": { "VAPID_SUBJECT": "mailto:konsumer@jetboystudio.com" },
+  "d1_databases": [{ "binding": "DB", "database_name": "doyer", "database_id": "3e2788fc-8b22-49f6-9771-ac1d4d0a2105", "migrations_dir": "migrations", "remote": true }],
+  "r2_buckets": [{ "binding": "PROOFS", "bucket_name": "doyer-proofs", "remote": true }],
+  "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "Inbox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Inbox"] }],
+  "observability": { "enabled": true }
+}
