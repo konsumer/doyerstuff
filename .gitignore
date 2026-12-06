@@ -6,3 +6,20 @@ dist
 web-build
 *.log
 .DS_Store
+
+# secrets: never commit these
+.dev.vars*
+.env*.local
+*.keystore
+*.jks
+*.p8
+*.p12
+*.pem
+*.key
+*.mobileprovision
+credentials.json
+credentials/
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*-firebase-adminsdk-*.json

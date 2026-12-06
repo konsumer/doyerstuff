@@ -63,6 +63,30 @@ Built-in activities (and their animated Doy scenes) live in `app/src/lib/activit
 
 New presets go in `app/src/components/Character.tsx`, hand-drawn props in `Instruments.tsx`. Props that have to be held a certain way (instruments at the beak, bikes ridden, yoga mat) are in `POSES` in `Character.tsx` and apply to custom activities too. Open `/gallery` to see every scene at once. Users can also make their own activities in the app.
 
-## Native apps later
+## Native apps (Android and iPhone)
 
-The app already uses Expo push tokens on native, and the worker sends them through Expo's push service. To ship to the stores: `npx eas-cli@latest init`, set `EXPO_PUBLIC_API_URL` to your worker URL, then `eas build`.
+Same code as the web app. On a phone, **reminders are scheduled on the device itself** (`app/src/lib/localNags.ts`), so they fire on time even offline and without any push service. The app re-plans them whenever it opens or you check in, so finishing a goal cancels the rest of that day's nags. Remote push (Expo's push service) carries the buddy stuff: pokes, cheers and team-ups. The server never sends nags to devices that schedule their own.
+
+The app talks to the server in `app/.env`, which `npm run deploy` keeps up to date.
+
+**First time** (needs a free Expo account):
+
+```sh
+cd app
+npx eas-cli@latest login
+npx eas-cli@latest init      # links the app to your Expo account (writes the project id into app.json)
+cd ..
+```
+
+**Android:** `npm run android` builds an APK in Expo's cloud. Open the link it prints on your phone to install it (allow "install unknown apps" for your browser). The first build asks to make a signing key; say yes. Local reminders work right away. For pokes, cheers and team-up pushes, add Firebase (free): make a Firebase project, add an Android app with package `com.doyer.app`, then `npx eas-cli@latest credentials` → Android → upload a Google service account key for FCM V1 ([guide](https://docs.expo.dev/push-notifications/fcm-credentials/)).
+
+**iPhone:** putting it on a real iPhone needs an Apple Developer account ($99/yr). With one, run `npm run ios` and follow the prompts (EAS registers your device and handles certificates and push keys). Without one, `npm run ios:sim` builds for the iOS Simulator on a Mac.
+
+**Automatic releases (GitHub Actions):** every push to `main` that touches `app/` ships the Android app (`.github/workflows/android.yml`):
+
+- Most changes (screens, wording, logic) go out as an **over-the-air update**. Installed apps download it in the background and offer a restart.
+- When native parts change (new native library, permissions, icons), the runtime fingerprint changes. Then CI builds a new APK on GitHub's runner (no EAS build credits) and attaches it to a release tagged `android-<fingerprint>`. Installed apps see it and show a "new version" banner linking to the download. Android always asks before installing, so that's one tap.
+
+Setup, once: make an access token at expo.dev (Account settings → Access tokens) and run `gh secret set EXPO_TOKEN`. Then make the signing key with `cd app && npx eas-cli@latest credentials -p android` (pick the preview profile and generate a keystore), or by doing one `npm run android` build first.
+
+**Quick try without a build:** `npm run dev:native`, then scan the QR code with the Expo Go app. Local reminders work in Expo Go; remote push doesn't.

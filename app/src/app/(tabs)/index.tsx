@@ -1,6 +1,6 @@
 import { router, useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
+import { AppState, Linking, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Bird, { type Mood } from '../../components/Bird'
 import Celebration, { type CelebrationData } from '../../components/Celebration'
@@ -9,6 +9,8 @@ import { Bar, Bubble, Button, Card, Flame, Gems, T } from '../../components/ui'
 import { findActivity } from '../../lib/activities'
 import { api, ApiError, type CheckinResult, type Goal, type Invite, type Team, type User } from '../../lib/api'
 import { useLive } from '../../lib/live'
+import { scheduleNags } from '../../lib/localNags'
+import { useAppUpdates } from '../../lib/updates'
 import { pickProof, proofForm } from '../../lib/proof'
 import { enablePush, pushState, type PushState } from '../../lib/push'
 import { playTap } from '../../lib/sound'
@@ -56,6 +58,7 @@ export default function Today() {
   const { user, setUser, config, custom } = useSession()
   const [goals, setGoals] = useState<Goal[] | null>(null)
   const [invites, setInvites] = useState<Invite[]>([])
+  const updates = useAppUpdates()
   const [fetchedAt, setFetchedAt] = useState(Date.now())
   const [, tick] = useState(0)
   const [busy, setBusy] = useState<string | null>(null)
@@ -69,6 +72,7 @@ export default function Today() {
       const r = await api<{ user: User; goals: Goal[]; invites: Invite[] }>('/today')
       setGoals(r.goals)
       setInvites(r.invites ?? [])
+      scheduleNags(r.goals)
       setUser(r.user)
       setFetchedAt(Date.now())
       setErr(null)
@@ -78,6 +82,12 @@ export default function Today() {
   }, [setUser])
 
   useLive(['today'], load)
+
+  // coming back to the app: refresh (and re-plan on-device reminders)
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && load())
+    return () => sub.remove()
+  }, [load])
 
   useFocusEffect(
     useCallback(() => {
@@ -202,6 +212,8 @@ export default function Today() {
             <Bar value={doneCount / dueCount} color={C.green} height={16} />
           </View>
         ) : null}
+
+        {updates.apk ? <UpdateBanner icon='📦' text={`A new version of Doyer is out (${updates.apk.name}). Tap to download, then open it to install.`} action='Get it' onPress={() => Linking.openURL(updates.apk!.url)} /> : updates.restartReady ? <UpdateBanner icon='✨' text='Doyer got an update!' action='Restart' onPress={updates.restart} /> : null}
 
         {list.length > 0 ? <ChestProgress n={user.chestProgress} every={user.chestEvery} /> : null}
 
@@ -450,5 +462,19 @@ function TeamStrip({ team: t }: { team: Team }) {
         </T>
       </Pressable>
     </View>
+  )
+}
+
+function UpdateBanner({ icon, text, action, onPress }: { icon: string; text: string; action: string; onPress: () => void }) {
+  return (
+    <Card style={{ borderColor: C.purple, backgroundColor: wash(C.purple, 0.1), flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <Text style={{ fontSize: 30 }}>{icon}</Text>
+      <T weight='bold' size={14} style={{ flex: 1 }}>
+        {text}
+      </T>
+      <View>
+        <Button title={action} color='purple' small onPress={onPress} />
+      </View>
+    </Card>
   )
 }

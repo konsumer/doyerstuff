@@ -6,9 +6,11 @@ const PENDING_FRIEND = 'doyer.pendingFriend'
 
 // On the deployed web app the API lives on the same origin. In dev (expo on :8081) or native, point at the worker.
 function base(): string {
+  // the web app is served by the worker itself, so it always talks to its own origin
+  if (Platform.OS === 'web' && typeof location !== 'undefined' && location.port !== '8081') return ''
+  // native apps (and Expo hot reload) use the deployed server, written to app/.env by `npm run deploy`
   const env = process.env.EXPO_PUBLIC_API_URL
   if (env) return env.replace(/\/$/, '')
-  if (Platform.OS === 'web' && typeof location !== 'undefined' && location.port !== '8081') return ''
   return 'http://localhost:8787'
 }
 

@@ -34,6 +34,21 @@ export function useLiveStatus() {
   return useContext(Ctx).connected
 }
 
+// Browsers without a push service (plain Chromium) can still show notifications while Doyer is open in a tab.
+// Only used when this tab is hidden and there's no real push subscription (that one already shows them).
+async function tabNotify(e: LiveEvent) {
+  if (Platform.OS !== 'web' || document.visibilityState === 'visible') return
+  if (!('Notification' in window) || Notification.permission !== 'granted') return
+  if (e.type === 'sync') return
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration()
+    if (await reg?.pushManager?.getSubscription()) return
+    const opts = { body: e.text, icon: '/icon-192.png', badge: '/icon-192.png', tag: `live-${e.type}`, data: { url: e.url ?? '/' } }
+    if (reg) await reg.showNotification('Doyer', opts)
+    else new Notification('Doyer', opts)
+  } catch {}
+}
+
 const MOODS: Record<LiveEvent['type'], Mood> = { friend: 'happy', cheer: 'party', poke: 'worried', checkin: 'happy', nag: 'worried', streak: 'sad', team: 'party', sync: 'normal' }
 
 // One websocket per signed-in app. Reconnects with backoff, pings to stay alive, reconnects when the app comes back.
@@ -83,6 +98,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (e.text) {
           setToast(e)
           playTap()
+          tabNotify(e)
         }
       }
       ws.onclose = () => {

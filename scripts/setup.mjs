@@ -118,6 +118,8 @@ process.stdout.write(out)
 
 // prod may still have keys from before they were shared with dev: if so, switch it to the shared pair
 const url = out.match(/https:\/\/[^\s]+\.workers\.dev/)?.[0]
+// the native app talks to this server (web just uses its own origin)
+if (url) writeFileSync(app + '.env', `# Public settings only: EXPO_PUBLIC_* values are baked into the app and visible to anyone.\n# Never put secrets here (use EAS secrets or GitHub secrets).\nEXPO_PUBLIC_API_URL=${url}\n`)
 if (url && !syncKeys) {
   const live = await fetch(url + '/api/config')
     .then((r) => r.json())

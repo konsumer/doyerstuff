@@ -215,8 +215,8 @@ app.post('/api/push', async (c) => {
   const kind = body.kind === 'expo' ? 'expo' : 'web'
   const endpoint = clean(body.endpoint, 1000)
   if (!endpoint) return c.json({ error: 'endpoint required' }, 400)
-  await c.env.DB.prepare('INSERT INTO push_subs (id, user_id, kind, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth')
-    .bind(crypto.randomUUID(), u.id, kind, endpoint, body.keys?.p256dh ?? null, body.keys?.auth ?? null, Date.now())
+  await c.env.DB.prepare('INSERT INTO push_subs (id, user_id, kind, endpoint, p256dh, auth, local_nags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, local_nags = excluded.local_nags')
+    .bind(crypto.randomUUID(), u.id, kind, endpoint, body.keys?.p256dh ?? null, body.keys?.auth ?? null, body.localNags ? 1 : 0, Date.now())
     .run()
   return c.json({ ok: true })
 })
@@ -780,7 +780,7 @@ export async function nagAll(env: Env, date = new Date()): Promise<{ nags: numbe
     const msg = team ? teamNag(g.title, due, team.name, team.day === now.day, team.streak, seed) : nagMessage(g.title, due, effectiveStreak(g, now), friend, seed)
     const left = stepsLeft(g, now.day)
     if (left.length) msg.body += ` Still left: ${left.join(', ')}.`
-    await pushToUser(env, g.user_id, { ...msg, url: `/?goal=${g.id}`, tag: `nag-${g.id}` })
+    await pushToUser(env, g.user_id, { ...msg, url: `/?goal=${g.id}`, tag: `nag-${g.id}`, nag: true })
     await emit(env, g.user_id, { type: 'nag', scopes: ['today'], text: `${msg.title} ${msg.body}`, url: '/' })
     nags++
   }

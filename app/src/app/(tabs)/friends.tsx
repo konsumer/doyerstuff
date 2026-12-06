@@ -7,14 +7,14 @@ import Bird from '../../components/Bird'
 import Character from '../../components/Character'
 import { Button, Card, Flame, Input, T } from '../../components/ui'
 import { findActivity } from '../../lib/activities'
-import { api, mediaUrl, type CustomActivity, type FeedItem, type Friend } from '../../lib/api'
+import { api, API_BASE, mediaUrl, type CustomActivity, type FeedItem, type Friend } from '../../lib/api'
 import { useLive } from '../../lib/live'
 import { useSession } from '../../lib/session'
 import { playTap } from '../../lib/sound'
 import { C, tile, wash } from '../../lib/theme'
 
 function inviteLink(code: string) {
-  const origin = Platform.OS === 'web' && typeof location !== 'undefined' ? location.origin : 'https://doyer.app'
+  const origin = Platform.OS === 'web' && typeof location !== 'undefined' ? location.origin : API_BASE
   return `${origin}/add/${code}`
 }
 

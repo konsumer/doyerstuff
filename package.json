@@ -7,6 +7,10 @@
     "deploy": "node scripts/setup.mjs",
     "start": "node scripts/start.mjs",
     "dev:app": "npm --prefix app run web",
+    "dev:native": "npm --prefix app start",
+    "android": "cd app && npx eas-cli@latest build -p android --profile preview",
+    "ios": "cd app && npx eas-cli@latest build -p ios --profile preview",
+    "ios:sim": "cd app && npx eas-cli@latest build -p ios --profile simulator",
     "test": "npm --prefix api test",
     "typecheck": "npm --prefix api run typecheck && npm --prefix app run typecheck",
     "fmt": "npx -y prettier -w 'api/src/**/*.ts' 'api/scripts/*.mjs' 'app/src/**/*.{ts,tsx}' 'app/public/*.{js,json}' 'scripts/*.mjs' '*.md'"

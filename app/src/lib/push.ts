@@ -1,7 +1,9 @@
 import Constants from 'expo-constants'
 import * as Notifications from 'expo-notifications'
 import { Platform } from 'react-native'
+import { router } from 'expo-router'
 import { api } from './api'
+import { BUDDY_CHANNEL, setupChannels } from './localNags'
 
 export type PushState = 'on' | 'off' | 'blocked' | 'install' | 'unsupported'
 
@@ -60,11 +62,18 @@ function sameKey(sub: PushSubscription, vapidPublicKey: string) {
 // Asks for permission (must be called from a tap) and registers this device for nags
 export async function enablePush(vapidPublicKey: string | null): Promise<PushState> {
   if (Platform.OS !== 'web') {
+    await setupChannels()
     const { granted } = await Notifications.requestPermissionsAsync()
     if (!granted) return 'blocked'
-    const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId
-    const token = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined)
-    await api('/push', { body: { kind: 'expo', endpoint: token.data } })
+    // nags are scheduled on the device (localNags.ts). Remote push is a bonus for buddy stuff (pokes, cheers, team-ups);
+    // it needs an EAS project id and, on Android, Firebase credentials. Without them, local reminders still work.
+    try {
+      const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId
+      const token = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined)
+      await api('/push', { body: { kind: 'expo', endpoint: token.data, localNags: true } })
+    } catch (e) {
+      console.warn('remote push unavailable, using local reminders only', e)
+    }
     return 'on'
   }
   if (!vapidPublicKey) throw new Error('Push is not configured on the server yet')
@@ -94,15 +103,32 @@ export async function enablePush(vapidPublicKey: string | null): Promise<PushSta
 
 export function setupForegroundHandler() {
   if (Platform.OS === 'web') return
+  setupChannels().catch(() => {})
   Notifications.setNotificationHandler({
     handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false })
   })
+  // tapping a notification opens the screen it points at
+  const open = (r: Notifications.NotificationResponse | null) => {
+    const url = r?.notification.request.content.data?.url
+    if (typeof url === 'string') router.push(url as any)
+  }
+  Notifications.getLastNotificationResponseAsync()
+    .then(open)
+    .catch(() => {})
+  const sub = Notifications.addNotificationResponseReceivedListener(open)
+  return () => sub.remove()
 }
+
+export { BUDDY_CHANNEL }
 
 // turn the browser's cryptic refusal into something a person can act on
 function pushHelp(e: unknown): string {
   const msg = String((e as Error)?.message ?? e)
   if ((navigator as any).brave) return 'Brave blocks reminders by default. Open brave://settings/privacy, turn on "Use Google services for push messaging", restart Brave, then try again.'
+  // plain Chromium builds (no Google API keys) can't use Google's push service at all
+  const brands: string[] = ((navigator as any).userAgentData?.brands ?? []).map((b: { brand: string }) => b.brand)
+  const branded = brands.some((b) => /Google Chrome|Microsoft Edge|Opera|Vivaldi|Samsung/i.test(b))
+  if (/push service/i.test(msg) && brands.includes('Chromium') && !branded) return "This looks like plain Chromium, which can't receive push notifications (it doesn't come with Google's push service). While Doyer is open in a tab, I'll still pop up notifications. For reminders when it's closed, use Google Chrome, Firefox or Safari, or add Doyer to your phone's home screen."
   if (/push service/i.test(msg)) return `Your browser couldn't reach its push service. Usually that's a private window, a browser without Google push (Brave, Arc, ungoogled Chromium), or an ad/tracker blocker, VPN or firewall blocking it. Try Safari or Firefox, or another network. (${msg})`
   return `Couldn't turn on reminders: ${msg}`
 }
