@@ -3,7 +3,7 @@ import { cors } from 'hono/cors'
 import type { Env } from './env'
 import { applyCheckin, canRepair, CHEST_EVERY, DEFAULT_LEAD, LEADS, rollChest, TEAM_GEMS, TEAM_LENGTHS, teamBroken, teamCheckin, teamNag, teamPrize, type ChestPrize, type TeamState, effectiveStreak, FREEZE_PRICE, freezeMessage, GEMS, isScheduled, levelFor, localNow, lostMessage, MAX_FREEZES, nagDue, nagMessage, proofRequired, repair, REPAIR_PRICE, resolveLoss, START_GEMS, streakDeadline, type GoalState, type LocalNow, type Proof } from './logic'
 import { emit, inbox, tokenFromProtocol, type Scope } from './live'
-import { pushToUser } from './push'
+import { pushReport, pushToUser } from './push'
 
 interface User {
   id: string
@@ -229,8 +229,8 @@ app.delete('/api/push', async (c) => {
 
 app.post('/api/push/test', async (c) => {
   const u = c.get('user')
-  const sent = await pushToUser(c.env, u.id, { title: 'Hi from Doy! 🐤', body: "This is what it looks like when I bug you. You'll be hearing from me 😉", url: '/', tag: 'test' })
-  return c.json({ sent })
+  const r = await pushReport(c.env, u.id, { title: 'Hi from Doy! 🐤', body: "This is what it looks like when I bug you. You'll be hearing from me 😉", url: '/', tag: 'test' })
+  return c.json(r)
 })
 
 // ---- goals ----

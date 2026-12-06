@@ -1,6 +1,7 @@
 import { Redirect } from 'expo-router'
 import { Tabs } from 'expo-router/tabs'
 import { ActivityIndicator, Text, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useSession } from '../../lib/session'
 import { C, F, wash } from '../../lib/theme'
 
@@ -13,6 +14,7 @@ function Icon({ emoji, focused }: { emoji: string; focused: boolean }) {
 }
 
 export default function TabsLayout() {
+  const insets = useSafeAreaInsets()
   const { ready, user } = useSession()
   if (!ready) {
     return (
@@ -30,7 +32,8 @@ export default function TabsLayout() {
         tabBarInactiveTintColor: C.muted,
         // always stack icon over label (wide screens default to side-by-side, which misaligned the icon box)
         tabBarLabelPosition: 'below-icon',
-        tabBarStyle: { backgroundColor: C.card, borderTopWidth: 2, borderTopColor: C.line, height: 78, paddingTop: 8 },
+        // leave room for Android's on-screen buttons / the iPhone home bar under the tabs
+        tabBarStyle: { backgroundColor: C.card, borderTopWidth: 2, borderTopColor: C.line, height: 78 + insets.bottom, paddingTop: 8, paddingBottom: insets.bottom },
         tabBarIconStyle: { width: 52, height: 34 },
         tabBarLabelStyle: { fontFamily: F.bold, fontSize: 12, marginTop: 4 },
         sceneStyle: { backgroundColor: C.bg }

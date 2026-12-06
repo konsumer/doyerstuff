@@ -50,7 +50,7 @@ export default function NewActivity() {
         </T>
         <View style={{ width: 42 }} />
       </View>
-      <ScrollView contentContainerStyle={{ padding: 18, gap: 20, paddingBottom: 60, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
+      <ScrollView contentContainerStyle={{ padding: 18, gap: 20, paddingBottom: insets.bottom + 60, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
         <View style={{ alignItems: 'center' }}>
           <View style={{ backgroundColor: tile(color), borderRadius: 40, padding: 10 }}>
             <Character activity={preview} size={160} mood='happy' />

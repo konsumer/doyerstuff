@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard'
 import { router, useFocusEffect } from 'expo-router'
 import { useCallback, useState, useSyncExternalStore } from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Bird from '../../components/Bird'
 import Character from '../../components/Character'
@@ -10,6 +10,7 @@ import { findActivity } from '../../lib/activities'
 import { api, getToken, type Goal, type User } from '../../lib/api'
 import { enablePush, pushState, type PushState } from '../../lib/push'
 import { useLive } from '../../lib/live'
+import { testNag } from '../../lib/localNags'
 import { useSession } from '../../lib/session'
 import { BIRD_COLORS, C, themePref, tile } from '../../lib/theme'
 import { fmtDays, fmtTime } from '../../lib/time'
@@ -58,8 +59,13 @@ export default function Me() {
   }
 
   async function test() {
-    const r = await api<{ sent: number }>('/push/test', { method: 'POST' })
-    setNote(r.sent ? 'Sent! Check your notifications 🔔' : 'No devices are registered for reminders yet.')
+    if (Platform.OS !== 'web') {
+      await testNag()
+      setNote('Doy will nag you in 3 seconds. Go ahead and leave the app to see it.')
+      return
+    }
+    const r = await api<{ sent: number; failed?: number; devices?: number }>('/push/test', { method: 'POST' })
+    setNote(r.sent ? `Sent to ${r.sent} device${r.sent === 1 ? '' : 's'}! It should pop up in a few seconds. Nothing? Check your system's notification settings (on a Mac: System Settings → Notifications → Chrome/Doyer) and Focus / Do Not Disturb.` : r.failed ? 'The push service refused it. Try turning reminders off and on again on this device.' : 'No devices are registered for reminders yet.')
   }
 
   async function deleteAccount() {

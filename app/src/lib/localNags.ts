@@ -114,3 +114,12 @@ async function reschedule(goals: Goal[]) {
     })
   }
 }
+
+// fires a nag through the same on-device path real nags use (no server/Firebase needed)
+export async function testNag(): Promise<void> {
+  if (!channelsOk) await setupChannels()
+  await Notifications.scheduleNotificationAsync({
+    content: { title: 'Hi from Doy! 🐤', body: "This is what it looks like when I bug you. You'll be hearing from me 😉", data: { url: '/' } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 3, ...(channelsOk ? { channelId: NAG_CHANNEL } : {}) }
+  })
+}

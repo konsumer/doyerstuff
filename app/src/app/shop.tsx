@@ -50,7 +50,7 @@ export default function Shop() {
           <Gems n={user.gems} />
         </View>
       </View>
-      <ScrollView contentContainerStyle={{ padding: 18, gap: 16, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
+      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: insets.bottom + 24, gap: 16, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
         <Card style={{ gap: 12 }}>
           <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
             <View style={{ width: 80, height: 80, borderRadius: 20, backgroundColor: wash(C.blue), alignItems: 'center', justifyContent: 'center' }}>

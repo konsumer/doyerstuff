@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Animated, Modal, Platform, Text, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { CheckinResult } from '../lib/api'
 import type { Activity } from '../lib/activities'
 import { playBig, playCoin, playSuccess } from '../lib/sound'
@@ -28,6 +29,7 @@ export default function Celebration({ data, onClose }: { data: CelebrationData |
 
 function Inner({ data, onClose }: { data: CelebrationData; onClose: () => void }) {
   const { result, activity } = data
+  const insets = useSafeAreaInsets()
   const [shown, setShown] = useState(data.prevStreak)
   const flame = useRef(new Animated.Value(1)).current
   const praise = useRef(PRAISE[Math.floor(Math.random() * PRAISE.length)]).current
@@ -136,7 +138,7 @@ function Inner({ data, onClose }: { data: CelebrationData; onClose: () => void }
           </T>
         </Pop>
       ) : null}
-      <View style={{ position: 'absolute', left: 24, right: 24, bottom: 32, alignItems: 'center' }}>
+      <View style={{ position: 'absolute', left: 24, right: 24, bottom: insets.bottom + 24, alignItems: 'center' }}>
         <View style={{ width: '100%', maxWidth: 560 }}>
           <Button title={result.chest && !chestOpen ? 'Open chest' : 'Continue'} color={result.chest && !chestOpen ? 'orange' : 'green'} onPress={result.chest && !chestOpen ? () => setChestOpen(true) : onClose} />
         </View>
