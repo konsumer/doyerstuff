@@ -7,7 +7,7 @@ import Celebration, { type CelebrationData } from '../../components/Celebration'
 import Character from '../../components/Character'
 import { Bar, Bubble, Button, Card, Flame, Gems, T } from '../../components/ui'
 import { findActivity } from '../../lib/activities'
-import { api, ApiError, type CheckinResult, type Goal, type User } from '../../lib/api'
+import { api, ApiError, type CheckinResult, type Goal, type Invite, type Team, type User } from '../../lib/api'
 import { useLive } from '../../lib/live'
 import { pickProof, proofForm } from '../../lib/proof'
 import { enablePush, pushState, type PushState } from '../../lib/push'
@@ -40,6 +40,8 @@ function doyLine(goals: Goal[], left: (g: Goal) => number | null, name: string):
   const g = pending[0]
   const m = left(g) ?? 0
   const u = goalUrgency(g, m)
+  const waiting = pending.find((p) => p.team?.status === 'active' && p.team.partnerDone)
+  if (waiting && (u === 'calm' || u === 'none' || waiting === g)) return { mood: 'worried', text: `${waiting.team!.partner.name} already did theirs! Don't leave them hanging: ${waiting.title} 🤝` }
   const lines: Record<string, string> = {
     calm: `Ready when you are! Time to ${g.title}?`,
     soon: `Ahem. You still need to ${g.title}. ${fmtLeft(m)}.`,
@@ -53,6 +55,7 @@ export default function Today() {
   const insets = useSafeAreaInsets()
   const { user, setUser, config, custom } = useSession()
   const [goals, setGoals] = useState<Goal[] | null>(null)
+  const [invites, setInvites] = useState<Invite[]>([])
   const [fetchedAt, setFetchedAt] = useState(Date.now())
   const [, tick] = useState(0)
   const [busy, setBusy] = useState<string | null>(null)
@@ -63,8 +66,9 @@ export default function Today() {
 
   const load = useCallback(async () => {
     try {
-      const r = await api<{ user: User; goals: Goal[] }>('/today')
+      const r = await api<{ user: User; goals: Goal[]; invites: Invite[] }>('/today')
       setGoals(r.goals)
+      setInvites(r.invites ?? [])
       setUser(r.user)
       setFetchedAt(Date.now())
       setErr(null)
@@ -199,6 +203,12 @@ export default function Today() {
           </View>
         ) : null}
 
+        {list.length > 0 ? <ChestProgress n={user.chestProgress} every={user.chestEvery} /> : null}
+
+        {invites.map((t) => (
+          <InviteCard key={t.id} invite={t} onDone={load} />
+        ))}
+
         {push !== 'on' && list.length > 0 ? <PushBanner state={push} onEnable={turnOnPush} /> : null}
 
         {err ? (
@@ -297,6 +307,8 @@ function GoalCard({ goal: g, minsLeft, busy, onDone, onRepair, canAffordRepair, 
         </View>
       </Pressable>
 
+      {g.team ? <TeamStrip team={g.team} /> : null}
+
       {g.lostStreak > 0 ? <Button title={canAffordRepair ? `Repair ${g.lostStreak}-day streak · 💎${repairPrice}` : `Repair needs 💎${repairPrice}`} color='blue' small disabled={!canAffordRepair} loading={busy} onPress={onRepair} /> : null}
 
       {g.doneToday ? (
@@ -346,6 +358,97 @@ function Tag({ label, color }: { label: string; color: string }) {
       <T weight='black' size={12} color={color}>
         {label}
       </T>
+    </View>
+  )
+}
+
+// how close you are to the next treasure chest
+function ChestProgress({ n, every }: { n: number; every: number }) {
+  const left = every - n
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <Text style={{ fontSize: 26 }}>🎁</Text>
+      <View style={{ flex: 1, gap: 4 }}>
+        <T weight='bold' size={13} color={C.muted}>
+          {left === 1 ? 'Next check-in opens a treasure chest!' : `${left} more check-ins to a treasure chest`}
+        </T>
+        <View style={{ flexDirection: 'row', gap: 4 }}>
+          {Array.from({ length: every }, (_, i) => (
+            <View key={i} style={{ flex: 1, height: 8, borderRadius: 4, backgroundColor: i < n ? C.yellow : C.line }} />
+          ))}
+        </View>
+      </View>
+    </View>
+  )
+}
+
+function InviteCard({ invite: t, onDone }: { invite: Invite; onDone: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  async function answer(yes: boolean) {
+    setBusy(yes ? 'yes' : 'no')
+    try {
+      await api(`/teams/${t.id}/${yes ? 'accept' : 'decline'}`, { method: 'POST' })
+      if (yes) playTap()
+      onDone()
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <Card style={{ borderColor: C.green, backgroundColor: wash(C.green, 0.1), gap: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Bird size={52} color={t.partner.color} mood='happy' />
+        <View style={{ flex: 1 }}>
+          <T weight='black' size={16}>
+            {t.partner.name} wants to team up! 🤝
+          </T>
+          <T weight='bold' size={14} color={C.muted}>
+            {t.length ? `${t.length}-day challenge` : 'Team streak'} on "{t.goalTitle}". Do it on the same days for bonus 💎, and keep each other going.
+          </T>
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <View style={{ flex: 1 }}>
+          <Button title='No thanks' color='white' small loading={busy === 'no'} onPress={() => answer(false)} />
+        </View>
+        <View style={{ flex: 2 }}>
+          <Button title="Let's go!" color='green' small loading={busy === 'yes'} onPress={() => answer(true)} />
+        </View>
+      </View>
+    </Card>
+  )
+}
+
+function TeamStrip({ team: t }: { team: Team }) {
+  const [sure, setSure] = useState(false)
+  async function leave() {
+    if (!sure) return setSure(true)
+    await api(`/teams/${t.id}`, { method: 'DELETE' })
+  }
+  const status = t.status === 'pending' ? `Waiting for ${t.partner.name} to say yes…` : t.partnerDone ? `${t.partner.name} did theirs ✅` : `${t.partner.name} hasn't yet`
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8, borderRadius: 14, backgroundColor: wash(C.green, 0.1) }}>
+      <Bird size={34} color={t.partner.color} mood={t.partnerDone ? 'happy' : 'normal'} />
+      <View style={{ flex: 1 }}>
+        <T weight='black' size={14}>
+          🤝 with {t.partner.name}
+          {t.status === 'active' ? ` · 🔥${t.streak}` : ''}
+          {t.length && t.status === 'active' ? ` · ${t.streak}/${t.length} days` : ''}
+        </T>
+        <T weight='bold' size={12} color={t.partnerDone ? C.greenDark : C.muted}>
+          {status}
+        </T>
+        {t.length && t.status === 'active' ? (
+          <View style={{ marginTop: 4 }}>
+            <Bar value={t.streak / t.length} color={C.green} height={6} />
+          </View>
+        ) : null}
+      </View>
+      <Pressable onPress={leave} onHoverOut={() => setSure(false)} hitSlop={8}>
+        <T weight='bold' size={12} color={sure ? C.red : C.muted}>
+          {sure ? 'Leave? Tap again' : 'Leave'}
+        </T>
+      </Pressable>
     </View>
   )
 }

@@ -267,3 +267,142 @@ export function lostMessage(title: string, streak: number, repairable: boolean):
 export function freezeMessage(title: string, streak: number, left: number): { title: string; body: string } {
   return { title: '🧊 Streak freeze used!', body: `You missed "${title}", but your ${streak}-day streak is safe. ${left ? `${left} freeze left.` : 'That was your last freeze!'}` }
 }
+
+// ---- team-ups ----
+// Two buddies each keep their own goal. A "team day" is a scheduled day when both did it.
+// Missing one breaks the team streak (and fails a time-boxed challenge).
+
+export const TEAM_LENGTHS = [7, 14, 30]
+export const TEAM_GEMS = 5 // each, per team day
+export const teamPrize = (length: number) => length * 5 // each, for finishing a challenge
+
+export interface TeamState {
+  days: number
+  streak: number
+  best: number
+  last_day: string | null
+  length: number | null
+  a_day: string | null
+  b_day: string | null
+  start_day: string | null
+}
+
+export interface TeamCheckin {
+  a_day: string | null
+  b_day: string | null
+  streak: number
+  best: number
+  last_day: string | null
+  teamDay: boolean
+  finished: boolean
+}
+
+export function teamCheckin(t: TeamState, side: 'a' | 'b', day: string): TeamCheckin {
+  const a_day = side === 'a' ? day : t.a_day
+  const b_day = side === 'b' ? day : t.b_day
+  const base = { a_day, b_day, streak: t.streak, best: t.best, last_day: t.last_day, teamDay: false, finished: false }
+  if (a_day !== day || b_day !== day || t.last_day === day || !isScheduled(day, t.days)) return base
+  const streak = t.last_day && t.last_day === prevScheduled(day, t.days) ? t.streak + 1 : 1
+  return { a_day, b_day, streak, best: Math.max(t.best, streak), last_day: day, teamDay: true, finished: !!t.length && streak >= t.length }
+}
+
+// has a scheduled day gone by (since the start, or since the last team day) without both doing it?
+export function teamBroken(t: TeamState, today: string): boolean {
+  const prev = prevScheduled(today, t.days)
+  if (!prev) return false
+  if (t.last_day) return prev > t.last_day
+  return !!t.length && !!t.start_day && prev >= t.start_day
+}
+
+export function teamNag(title: string, n: NagDue, partner: string, partnerDone: boolean, teamStreak: number, seed: number): { title: string; body: string } {
+  const t = title.trim()
+  const left = mins(n.minsLeft)
+  const ts = teamStreak > 0 ? `your ${teamStreak}-day team streak` : 'your team streak'
+  if (n.once) {
+    return partnerDone ? { title: `${partner} already did theirs ✅`, body: `Your turn: ${t} in ${left}.` } : { title: `⏰ You and ${partner}`, body: `Time to ${t} in ${left}. Don't let ${partner} down!` }
+  }
+  const done: Array<Array<[string, string]>> = [
+    [
+      [`${partner} already did theirs ✅`, `Your turn! ${t} today?`],
+      [`${partner} is waiting on you 🤝`, `They did theirs. ${t} and it's a team day!`]
+    ],
+    [
+      [`${partner} did theirs. You?`, `${t}. ${left} left.`],
+      [`Don't leave ${partner} hanging 🥺`, `They already did it. ${t}: ${left} to go.`]
+    ],
+    [
+      [`Don't let ${partner} down! 😤`, `They did theirs. ${t}, only ${left} left.`],
+      [`${partner} did their part 👀`, `Now ${t}. ${left} left or ${ts} breaks.`]
+    ],
+    [
+      [`⚠️ ${partner} is counting on you`, `If you don't ${t} in ${left}, ${ts} is gone!`],
+      [`${partner} did it. Will you?`, `${left} left to ${t}. GO!`]
+    ],
+    [
+      ['🚨 TEAM STREAK IN DANGER', `${left.toUpperCase()}. ${t.toUpperCase()}. ${partner.toUpperCase()} DID THEIRS.`],
+      [`Don't make ${partner} lose it 😭`, `${left} left. ${t}!!!`]
+    ]
+  ]
+  const neither: Array<Array<[string, string]>> = [
+    [
+      [`You and ${partner} 🤝`, `Neither of you has done it yet. ${t}, and beat them to it!`],
+      [`Race ${partner}? 🏁`, `First one to ${t} today wins bragging rights.`]
+    ],
+    [
+      [`${ts.charAt(0).toUpperCase() + ts.slice(1)} needs you`, `${t}. ${left} left.`],
+      [`Be the one who goes first`, `${partner} hasn't done theirs yet. ${t}!`]
+    ],
+    [
+      [`Don't let ${partner} down! 😤`, `${t}. ${left} left.`],
+      [`Lead the way 🐤`, `Do it first and ${partner} will follow. ${t}: ${left}.`]
+    ],
+    [
+      ['⚠️ Team streak in danger', `${t} in the next ${left}, or ${ts} is gone!`],
+      [`${partner} is counting on you`, `${left} left to ${t}.`]
+    ],
+    [
+      ['🚨🚨🚨', `${left.toUpperCase()}. ${t.toUpperCase()}. NOW. FOR ${partner.toUpperCase()}.`],
+      ['LAST CHANCE 😭', `${ts} dies in ${left}. ${t}!!!`]
+    ]
+  ]
+  const [a, b] = pick((partnerDone ? done : neither)[n.level], seed)
+  return { title: a, body: b }
+}
+
+// ---- treasure chests ----
+// Every CHEST_EVERY check-ins you earn a chest with a random prize. Finishing a team challenge earns a big one.
+export const CHEST_EVERY = 5
+
+export interface ChestPrize {
+  gems: number
+  freeze: boolean
+  rarity: 'common' | 'rare' | 'epic' | 'legendary'
+}
+
+// weight, prize: small and common most of the time, a jackpot now and then
+const CHEST: Array<[number, ChestPrize]> = [
+  [40, { gems: 10, freeze: false, rarity: 'common' }],
+  [25, { gems: 20, freeze: false, rarity: 'common' }],
+  [15, { gems: 30, freeze: false, rarity: 'rare' }],
+  [10, { gems: 0, freeze: true, rarity: 'rare' }],
+  [7, { gems: 50, freeze: false, rarity: 'epic' }],
+  [3, { gems: 150, freeze: false, rarity: 'legendary' }]
+]
+const BIG_CHEST: Array<[number, ChestPrize]> = [
+  [45, { gems: 50, freeze: false, rarity: 'rare' }],
+  [25, { gems: 75, freeze: false, rarity: 'epic' }],
+  [20, { gems: 30, freeze: true, rarity: 'epic' }],
+  [10, { gems: 250, freeze: false, rarity: 'legendary' }]
+]
+
+// r is a random number in [0, 1)
+export function rollChest(r: number, big = false): ChestPrize {
+  const table = big ? BIG_CHEST : CHEST
+  const total = table.reduce((n, [w]) => n + w, 0)
+  let x = r * total
+  for (const [w, prize] of table) {
+    if (x < w) return prize
+    x -= w
+  }
+  return table[0][1]
+}

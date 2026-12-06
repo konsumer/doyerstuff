@@ -5,6 +5,7 @@ import type { Activity } from '../lib/activities'
 import { playBig, playCoin, playSuccess } from '../lib/sound'
 import { C } from '../lib/theme'
 import Character from './Character'
+import Chest from './Chest'
 import Confetti from './Confetti'
 import { Button, buzz, Pop, T } from './ui'
 
@@ -30,7 +31,13 @@ function Inner({ data, onClose }: { data: CelebrationData; onClose: () => void }
   const [shown, setShown] = useState(data.prevStreak)
   const flame = useRef(new Animated.Value(1)).current
   const praise = useRef(PRAISE[Math.floor(Math.random() * PRAISE.length)]).current
-  const big = !!result.milestone || result.levelUp
+  const teams = result.teams ?? []
+  const finished = teams.some((t) => t.finished)
+  const big = !!result.milestone || result.levelUp || finished
+  const [chestOpen, setChestOpen] = useState(false)
+  // the gems shown on the badge are just this check-in's; team bonus and chest are shown with their own reveal
+  const extra = teams.reduce((n, t) => n + t.bonus, 0) + (result.chest && !finished ? result.chest.gems : 0)
+  const crowded = !!result.chest || teams.length > 0
 
   useEffect(() => {
     if (big) playBig()
@@ -60,7 +67,7 @@ function Inner({ data, onClose }: { data: CelebrationData; onClose: () => void }
     <View style={{ flex: 1, backgroundColor: big ? C.party : C.bg, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
       <Confetti count={big ? 140 : 70} />
       <Pop>
-        <Character activity={activity} size={190} mood='party' />
+        <Character activity={activity} size={crowded ? 130 : 190} mood='party' />
       </Pop>
       <Pop delay={150}>
         <T weight='black' size={34} color={C.orange} center style={{ marginTop: 10 }}>
@@ -98,9 +105,30 @@ function Inner({ data, onClose }: { data: CelebrationData; onClose: () => void }
           <Reward label={`+${result.xp} XP`} color={C.yellow} icon='⚡' />
         </Pop>
         <Pop delay={1000}>
-          <Reward label={`+${result.gems}`} color={C.blue} icon='💎' />
+          <Reward label={`+${Math.max(0, result.gems - extra)}`} color={C.blue} icon='💎' />
         </Pop>
       </View>
+      {teams.map((t, i) => (
+        <Pop key={i} delay={1200}>
+          <View style={{ marginTop: 14, backgroundColor: t.teamDay ? C.green : C.card, borderRadius: 16, borderWidth: 2, borderColor: t.teamDay ? C.green : C.line, paddingHorizontal: 14, paddingVertical: 8, maxWidth: 360 }}>
+            <T weight='black' size={16} color={t.teamDay ? C.onAccent : C.ink} center>
+              {t.finished ? `🏆 You and ${t.partner} finished the ${t.length}-day challenge!` : t.teamDay ? `🤝 Team day with ${t.partner}! 🔥${t.streak}${t.length ? ` · ${t.streak}/${t.length}` : ''}` : `🤝 Your part's done! Now it's ${t.partner}'s turn.`}
+            </T>
+            {t.bonus ? (
+              <T weight='bold' size={13} color={C.onAccent} center>
+                +{t.bonus} 💎 team bonus
+              </T>
+            ) : null}
+          </View>
+        </Pop>
+      ))}
+      {result.chest ? (
+        <Pop delay={1500}>
+          <View style={{ marginTop: 10 }}>
+            <Chest prize={result.chest} big={finished} open={chestOpen} onOpen={() => setChestOpen(true)} size={96} />
+          </View>
+        </Pop>
+      ) : null}
       {result.levelUp ? (
         <Pop delay={1300}>
           <T weight='black' size={22} color={C.purple} center style={{ marginTop: 16 }}>
@@ -110,7 +138,7 @@ function Inner({ data, onClose }: { data: CelebrationData; onClose: () => void }
       ) : null}
       <View style={{ position: 'absolute', left: 24, right: 24, bottom: 32, alignItems: 'center' }}>
         <View style={{ width: '100%', maxWidth: 560 }}>
-          <Button title='Continue' color='green' onPress={onClose} />
+          <Button title={result.chest && !chestOpen ? 'Open chest' : 'Continue'} color={result.chest && !chestOpen ? 'orange' : 'green'} onPress={result.chest && !chestOpen ? () => setChestOpen(true) : onClose} />
         </View>
       </View>
     </View>

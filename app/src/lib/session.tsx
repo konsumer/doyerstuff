@@ -5,6 +5,8 @@ export interface Config {
   vapidPublicKey: string | null
   prices: { freeze: number; repair: number }
   maxFreezes: number
+  chestEvery?: number
+  team?: { lengths: number[]; gemsPerDay: number; prizePerDay: number }
 }
 
 interface Session {

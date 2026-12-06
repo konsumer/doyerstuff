@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import type { Env } from './env'
-import { applyCheckin, canRepair, DEFAULT_LEAD, LEADS, effectiveStreak, FREEZE_PRICE, freezeMessage, GEMS, isScheduled, levelFor, localNow, lostMessage, MAX_FREEZES, nagDue, nagMessage, proofRequired, repair, REPAIR_PRICE, resolveLoss, START_GEMS, streakDeadline, type GoalState, type LocalNow, type Proof } from './logic'
+import { applyCheckin, canRepair, CHEST_EVERY, DEFAULT_LEAD, LEADS, rollChest, TEAM_GEMS, TEAM_LENGTHS, teamBroken, teamCheckin, teamNag, teamPrize, type ChestPrize, type TeamState, effectiveStreak, FREEZE_PRICE, freezeMessage, GEMS, isScheduled, levelFor, localNow, lostMessage, MAX_FREEZES, nagDue, nagMessage, proofRequired, repair, REPAIR_PRICE, resolveLoss, START_GEMS, streakDeadline, type GoalState, type LocalNow, type Proof } from './logic'
 import { emit, inbox, tokenFromProtocol, type Scope } from './live'
 import { pushToUser } from './push'
 
@@ -14,7 +14,20 @@ interface User {
   xp: number
   gems: number
   freezes: number
+  chest_progress?: number
 }
+
+interface TeamRow extends TeamState {
+  id: string
+  a_user: string
+  a_goal: string
+  b_user: string
+  b_goal: string
+  status: 'pending' | 'active' | 'done' | 'failed' | 'ended' | 'declined'
+  created_at: number
+}
+
+type TeamWithPartner = TeamRow & { partner_id: string; partner_name: string; partner_color: string }
 
 interface GoalRow extends GoalState {
   user_id: string
@@ -54,7 +67,47 @@ function clean(s: unknown, max: number): string {
 }
 
 function publicUser(u: User) {
-  return { id: u.id, name: u.name, color: u.color, tz: u.tz, friendCode: u.friend_code, xp: u.xp, level: levelFor(u.xp), gems: u.gems, freezes: u.freezes }
+  return { id: u.id, name: u.name, color: u.color, tz: u.tz, friendCode: u.friend_code, xp: u.xp, level: levelFor(u.xp), gems: u.gems, freezes: u.freezes, chestProgress: u.chest_progress ?? 0, chestEvery: CHEST_EVERY }
+}
+
+// ---- team-up helpers ----
+
+async function myTeams(env: Env, userId: string): Promise<TeamWithPartner[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT t.*, p.id AS partner_id, p.name AS partner_name, p.color AS partner_color FROM teams t
+     JOIN users p ON p.id = CASE WHEN t.a_user = ? THEN t.b_user ELSE t.a_user END
+     WHERE (t.a_user = ? OR t.b_user = ?) AND t.status IN ('pending', 'active') ORDER BY t.created_at`
+  )
+    .bind(userId, userId, userId)
+    .all<TeamWithPartner>()
+  return results
+}
+
+function teamView(t: TeamWithPartner, userId: string, day: string) {
+  const mine = t.a_user === userId ? 'a' : 'b'
+  return {
+    id: t.id,
+    status: t.status,
+    incoming: t.status === 'pending' && mine === 'b',
+    length: t.length,
+    streak: t.status === 'active' && teamBroken(t, day) ? 0 : t.streak,
+    best: t.best,
+    partner: { id: t.partner_id, name: t.partner_name, color: t.partner_color },
+    myGoal: mine === 'a' ? t.a_goal : t.b_goal,
+    partnerGoal: mine === 'a' ? t.b_goal : t.a_goal,
+    meDone: (mine === 'a' ? t.a_day : t.b_day) === day,
+    partnerDone: (mine === 'a' ? t.b_day : t.a_day) === day
+  }
+}
+
+function randomUnit() {
+  return crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32
+}
+
+// a chest prize as a change to gems/freezes (a freeze you can't hold becomes its price in gems)
+function chestPayout(prize: ChestPrize, freezes: number) {
+  const freeze = prize.freeze && freezes < MAX_FREEZES ? 1 : 0
+  return { gems: prize.gems + (prize.freeze && !freeze ? FREEZE_PRICE : 0), freezes: freeze }
 }
 
 function goalView(g: GoalRow, now: LocalNow) {
@@ -97,7 +150,7 @@ app.post('/api/signup', async (c) => {
   return c.json({ token, user: publicUser(user) })
 })
 
-app.get('/api/config', (c) => c.json({ vapidPublicKey: c.env.VAPID_PUBLIC ?? null, prices: { freeze: FREEZE_PRICE, repair: REPAIR_PRICE }, maxFreezes: MAX_FREEZES, gems: GEMS }))
+app.get('/api/config', (c) => c.json({ vapidPublicKey: c.env.VAPID_PUBLIC ?? null, prices: { freeze: FREEZE_PRICE, repair: REPAIR_PRICE }, maxFreezes: MAX_FREEZES, gems: GEMS, chestEvery: CHEST_EVERY, team: { lengths: TEAM_LENGTHS, gemsPerDay: TEAM_GEMS, prizePerDay: teamPrize(1) } }))
 
 // which screens a successful change touches, so the user's other devices can refresh them
 const SYNC_SCOPES: Array<[string, Scope[]]> = [
@@ -106,14 +159,15 @@ const SYNC_SCOPES: Array<[string, Scope[]]> = [
   ['/api/me', ['today', 'me']],
   ['/api/activities', ['today', 'me']],
   ['/api/friends', ['friends', 'feed']],
-  ['/api/cheers', ['feed']]
+  ['/api/cheers', ['feed']],
+  ['/api/teams', ['today', 'friends']]
 ]
 
 app.use('/api/*', async (c, next) => {
   const auth = c.req.header('authorization') ?? ''
   const token = auth.replace(/^Bearer\s+/i, '').trim() || tokenFromProtocol(c.req.header('sec-websocket-protocol'))
   if (!token) return c.json({ error: 'unauthorized' }, 401)
-  const user = await c.env.DB.prepare('SELECT id, name, color, tz, friend_code, xp, gems, freezes FROM users WHERE token_hash = ?')
+  const user = await c.env.DB.prepare('SELECT id, name, color, tz, friend_code, xp, gems, freezes, chest_progress FROM users WHERE token_hash = ?')
     .bind(await sha256(token))
     .first<User>()
   if (!user) return c.json({ error: 'unauthorized' }, 401)
@@ -149,7 +203,7 @@ app.delete('/api/me', async (c) => {
   const u = c.get('user')
   const { results } = await c.env.DB.prepare('SELECT proof_key FROM checkins WHERE user_id = ? AND proof_key IS NOT NULL').bind(u.id).all<{ proof_key: string }>()
   if (results.length) await c.env.PROOFS.delete(results.map((r) => r.proof_key))
-  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM friends WHERE friend_id = ?').bind(u.id), c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(u.id)])
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM friends WHERE friend_id = ?').bind(u.id), c.env.DB.prepare('DELETE FROM teams WHERE a_user = ? OR b_user = ?').bind(u.id, u.id), c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(u.id)])
   return c.json({ ok: true })
 })
 
@@ -220,7 +274,14 @@ app.get('/api/today', async (c) => {
   const u = c.get('user')
   const now = localNow(new Date(), u.tz)
   const goals = await loadGoals(c.env, u.id)
-  return c.json({ user: publicUser(u), now, goals: goals.map((g) => goalView(g, now)) })
+  const teams = (await myTeams(c.env, u.id)).map((t) => teamView(t, u.id, now.day))
+  const invites = teams.filter((t) => t.incoming).map((t) => ({ ...t, goalTitle: goals.find((g) => g.id === t.myGoal)?.title ?? '' }))
+  return c.json({
+    user: publicUser(u),
+    now,
+    invites,
+    goals: goals.map((g) => ({ ...goalView(g, now), team: teams.find((t) => t.myGoal === g.id && !t.incoming) ?? null }))
+  })
 })
 
 app.post('/api/goals', async (c) => {
@@ -241,7 +302,15 @@ app.patch('/api/goals/:id', async (c) => {
 })
 
 app.delete('/api/goals/:id', async (c) => {
-  await c.env.DB.prepare('UPDATE goals SET archived = 1 WHERE id = ? AND user_id = ?').bind(c.req.param('id'), c.get('user').id).run()
+  const u = c.get('user')
+  const id = c.req.param('id')
+  const r = await c.env.DB.prepare('UPDATE goals SET archived = 1 WHERE id = ? AND user_id = ?').bind(id, u.id).run()
+  if (r.meta.changes) {
+    for (const t of (await myTeams(c.env, u.id)).filter((t) => t.a_goal === id || t.b_goal === id)) {
+      await c.env.DB.prepare("UPDATE teams SET status = 'ended' WHERE id = ?").bind(t.id).run()
+      c.executionCtx.waitUntil(emit(c.env, t.partner_id, { type: 'sync', scopes: ['today', 'friends'], text: t.status === 'active' ? `${u.name} ended your team-up 💔` : undefined, url: '/' }))
+    }
+  }
   return c.json({ ok: true })
 })
 
@@ -285,18 +354,158 @@ app.post('/api/goals/:id/checkin', async (c) => {
   const before = levelFor(u.xp)
   const after = levelFor(u.xp + r.xp)
   const levelUp = after.level > before.level
-  const gems = r.gems + (levelUp ? GEMS.levelUp : 0)
   const checkinId = crypto.randomUUID()
-  await c.env.DB.batch([c.env.DB.prepare('INSERT INTO checkins (id, goal_id, user_id, day, streak, xp, gems, proof_key, proof_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(checkinId, g.id, u.id, now.day, r.streak, r.xp, gems, proofKey, proofType, Date.now()), c.env.DB.prepare('UPDATE goals SET streak = ?, best = ?, last_done = ? WHERE id = ?').bind(r.streak, r.best, r.last_done, g.id), c.env.DB.prepare('UPDATE users SET xp = xp + ?, gems = gems + ? WHERE id = ?').bind(r.xp, gems, u.id)])
+  let gems = r.gems + (levelUp ? GEMS.levelUp : 0)
+  const writes: D1PreparedStatement[] = []
+
+  // treasure chest every CHEST_EVERY check-ins
+  let progress = (u.chest_progress ?? 0) + 1
+  let chest: ChestPrize | null = null
+  let freezes = 0
+  if (progress >= CHEST_EVERY) {
+    progress = 0
+    chest = rollChest(randomUnit())
+    const pay = chestPayout(chest, u.freezes)
+    freezes += pay.freezes
+    gems += pay.gems
+  }
+
+  // team-ups on this goal
+  const teamOut: Array<{ partner: string; teamDay: boolean; streak: number; length: number | null; finished: boolean; bonus: number; partnerDone: boolean }> = []
+  const notes: Array<Promise<unknown>> = []
+  const teammates = new Set<string>() // they get a team message instead of the generic one
+  for (const t of (await myTeams(c.env, u.id)).filter((t) => t.status === 'active' && (t.a_goal === g.id || t.b_goal === g.id))) {
+    const side = t.a_goal === g.id && t.a_user === u.id ? 'a' : 'b'
+    teammates.add(t.partner_id)
+    const tc = teamCheckin(t, side, now.day)
+    const partnerGoal = await c.env.DB.prepare('SELECT title FROM goals WHERE id = ?')
+      .bind(side === 'a' ? t.b_goal : t.a_goal)
+      .first<{ title: string }>()
+    let bonus = 0
+    let status: TeamRow['status'] = 'active'
+    let partnerGems = 0
+    let partnerChest: ChestPrize | null = null
+    if (tc.teamDay) {
+      bonus = TEAM_GEMS
+      partnerGems = TEAM_GEMS
+      if (tc.finished) {
+        status = 'done'
+        bonus += teamPrize(t.length!)
+        partnerGems += teamPrize(t.length!)
+        // finishing a challenge also opens a big chest for each of you
+        const mine = rollChest(randomUnit(), true)
+        const pay = chestPayout(mine, u.freezes + freezes)
+        chest = mine
+        freezes += pay.freezes
+        bonus += pay.gems
+        partnerChest = rollChest(randomUnit(), true)
+      }
+      gems += bonus
+    }
+    writes.push(c.env.DB.prepare('UPDATE teams SET a_day = ?, b_day = ?, streak = ?, best = ?, last_day = ?, status = ? WHERE id = ?').bind(tc.a_day, tc.b_day, tc.streak, tc.best, tc.last_day, status, t.id))
+    if (partnerGems || partnerChest) {
+      const p = await c.env.DB.prepare('SELECT freezes FROM users WHERE id = ?').bind(t.partner_id).first<{ freezes: number }>()
+      const pay = partnerChest ? chestPayout(partnerChest, p?.freezes ?? 0) : { gems: 0, freezes: 0 }
+      writes.push(c.env.DB.prepare('UPDATE users SET gems = gems + ?, freezes = freezes + ? WHERE id = ?').bind(partnerGems + pay.gems, pay.freezes, t.partner_id))
+    }
+    teamOut.push({ partner: t.partner_name, teamDay: tc.teamDay, streak: tc.streak, length: t.length, finished: tc.finished, bonus, partnerDone: tc.teamDay })
+
+    const what = partnerGoal?.title ?? g.title
+    const note = tc.finished ? { title: `🏆 You and ${u.name} finished the ${t.length}-day challenge!`, body: `+${partnerGems} 💎 and a big treasure chest. Legends.` } : tc.teamDay ? { title: `🤝 Team day with ${u.name}! 🔥${tc.streak}`, body: `You both did it. +${TEAM_GEMS} 💎 each.` } : { title: `${u.name} did theirs ✅`, body: `Your turn: ${what}. Don't let ${u.name} down!` }
+    notes.push(pushToUser(c.env, t.partner_id, { ...note, url: '/', tag: `team-${t.id}` }))
+    notes.push(emit(c.env, t.partner_id, { type: 'team', scopes: ['today', 'me'], text: `${note.title} ${note.body}`, url: '/' }))
+  }
+
+  writes.unshift(c.env.DB.prepare('INSERT INTO checkins (id, goal_id, user_id, day, streak, xp, gems, proof_key, proof_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(checkinId, g.id, u.id, now.day, r.streak, r.xp, gems, proofKey, proofType, Date.now()), c.env.DB.prepare('UPDATE goals SET streak = ?, best = ?, last_done = ? WHERE id = ?').bind(r.streak, r.best, r.last_done, g.id), c.env.DB.prepare('UPDATE users SET xp = xp + ?, gems = gems + ?, freezes = freezes + ?, chest_progress = ? WHERE id = ?').bind(r.xp, gems, freezes, progress, u.id))
+  await c.env.DB.batch(writes)
+  c.executionCtx.waitUntil(Promise.all(notes))
 
   const friends = await friendIds(c.env, u.id)
   if (r.milestone) {
     c.executionCtx.waitUntil(Promise.all(friends.map((fid) => pushToUser(c.env, fid, { title: `${u.name} hit a ${r.milestone}-day streak 🔥`, body: `"${g.title}". Send them a cheer!`, url: '/friends', tag: `ms-${checkinId}` }))))
   }
   const brag = r.milestone ? `${u.name} hit a ${r.milestone}-day streak on "${g.title}" 🏆` : `${u.name} did "${g.title}"${r.counts ? ` 🔥${r.streak}` : ''}`
-  c.executionCtx.waitUntil(emit(c.env, friends, { type: 'checkin', scopes: ['friends', 'feed'], text: brag, url: '/friends' }))
+  c.executionCtx.waitUntil(
+    emit(
+      c.env,
+      friends.filter((f) => !teammates.has(f)),
+      { type: 'checkin', scopes: ['friends', 'feed'], text: brag, url: '/friends' }
+    )
+  )
 
-  return c.json({ ...r, gems, checkinId, levelUp, user: publicUser({ ...u, xp: u.xp + r.xp, gems: u.gems + gems }) })
+  return c.json({ ...r, gems, checkinId, levelUp, chest, teams: teamOut, user: publicUser({ ...u, xp: u.xp + r.xp, gems: u.gems + gems, freezes: u.freezes + freezes, chest_progress: progress }) })
+})
+
+// ---- team-ups ----
+
+app.post('/api/teams', async (c) => {
+  const u = c.get('user')
+  const body = await c.req.json().catch(() => ({}))
+  const theirs = await c.env.DB.prepare('SELECT * FROM goals WHERE id = ? AND archived = 0').bind(clean(body.goal, 64)).first<GoalRow>()
+  if (!theirs || theirs.user_id === u.id) return c.json({ error: 'not found' }, 404)
+  const isFriend = await c.env.DB.prepare('SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ?').bind(u.id, theirs.user_id).first()
+  if (!isFriend) return c.json({ error: 'You can only team up with buddies' }, 403)
+  const existing = (await myTeams(c.env, u.id)).find((t) => t.a_goal === theirs.id || t.b_goal === theirs.id)
+  if (existing) return c.json({ error: "You're already teamed up on that one" }, 409)
+  const length = TEAM_LENGTHS.includes(body.length) ? body.length : null
+
+  let mine: GoalRow | null = null
+  if (body.mine) {
+    mine = await c.env.DB.prepare('SELECT * FROM goals WHERE id = ? AND user_id = ? AND archived = 0').bind(clean(body.mine, 64), u.id).first<GoalRow>()
+    if (!mine) return c.json({ error: 'not found' }, 404)
+  } else {
+    // your own copy of their goal
+    const id = crypto.randomUUID()
+    await c.env.DB.prepare('INSERT INTO goals (id, user_id, title, activity, days, deadline, proof, steps, remind, remind_lead, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, u.id, theirs.title, theirs.activity, theirs.days, theirs.deadline, 'never', theirs.steps, theirs.remind ?? 'nag', theirs.remind_lead ?? DEFAULT_LEAD, Date.now())
+      .run()
+    mine = { ...theirs, id, user_id: u.id }
+  }
+  const id = crypto.randomUUID()
+  await c.env.DB.prepare('INSERT INTO teams (id, a_user, a_goal, b_user, b_goal, status, length, days, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, u.id, mine.id, theirs.user_id, theirs.id, 'pending', length, mine.days & theirs.days || theirs.days, Date.now())
+    .run()
+  const what = length ? `a ${length}-day challenge` : 'a team streak'
+  c.executionCtx.waitUntil(pushToUser(c.env, theirs.user_id, { title: `${u.name} wants to team up 🤝`, body: `${what} on "${theirs.title}". Tap to say yes!`, url: '/', tag: `invite-${id}` }))
+  c.executionCtx.waitUntil(emit(c.env, theirs.user_id, { type: 'team', scopes: ['today'], text: `${u.name} wants to team up on "${theirs.title}" 🤝`, url: '/' }))
+  return c.json({ id, goal: mine.id })
+})
+
+app.post('/api/teams/:id/accept', async (c) => {
+  const u = c.get('user')
+  const t = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ? AND b_user = ? AND status = 'pending'").bind(c.req.param('id'), u.id).first<TeamRow>()
+  if (!t) return c.json({ error: 'not found' }, 404)
+  const now = localNow(new Date(), u.tz)
+  const { results: gs } = await c.env.DB.prepare('SELECT id, days, last_done FROM goals WHERE id IN (?, ?)').bind(t.a_goal, t.b_goal).all<{ id: string; days: number; last_done: string | null }>()
+  const a = gs.find((g) => g.id === t.a_goal)
+  const b = gs.find((g) => g.id === t.b_goal)
+  if (!a || !b) return c.json({ error: 'That goal is gone' }, 410)
+  const days = a.days & b.days || b.days
+  const both = a.last_done === now.day && b.last_done === now.day && isScheduled(now.day, days)
+  await c.env.DB.prepare("UPDATE teams SET status = 'active', days = ?, a_day = ?, b_day = ?, start_day = ?, streak = ?, best = ?, last_day = ? WHERE id = ?")
+    .bind(days, a.last_done, b.last_done, now.day, both ? 1 : 0, both ? 1 : 0, both ? now.day : null, t.id)
+    .run()
+  c.executionCtx.waitUntil(pushToUser(c.env, t.a_user, { title: `${u.name} said yes! 🤝`, body: t.length ? `Your ${t.length}-day challenge starts today.` : 'Your team streak starts today.', url: '/', tag: `team-${t.id}` }))
+  c.executionCtx.waitUntil(emit(c.env, t.a_user, { type: 'team', scopes: ['today', 'friends'], text: `${u.name} said yes! Team-up starts today 🤝`, url: '/' }))
+  return c.json({ ok: true })
+})
+
+app.post('/api/teams/:id/decline', async (c) => {
+  const u = c.get('user')
+  const t = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ? AND b_user = ? AND status = 'pending'").bind(c.req.param('id'), u.id).first<TeamRow>()
+  if (!t) return c.json({ error: 'not found' }, 404)
+  await c.env.DB.prepare("UPDATE teams SET status = 'declined' WHERE id = ?").bind(t.id).run()
+  c.executionCtx.waitUntil(emit(c.env, t.a_user, { type: 'sync', scopes: ['today', 'friends'] }))
+  return c.json({ ok: true })
+})
+
+app.delete('/api/teams/:id', async (c) => {
+  const u = c.get('user')
+  const t = (await myTeams(c.env, u.id)).find((t) => t.id === c.req.param('id'))
+  if (!t) return c.json({ error: 'not found' }, 404)
+  await c.env.DB.prepare("UPDATE teams SET status = 'ended' WHERE id = ?").bind(t.id).run()
+  c.executionCtx.waitUntil(emit(c.env, t.partner_id, { type: 'sync', scopes: ['today', 'friends'], text: t.status === 'active' ? `${u.name} left your team-up 💔` : undefined, url: '/' }))
+  return c.json({ ok: true })
 })
 
 // ---- shop ----
@@ -362,6 +571,7 @@ app.get('/api/friends', async (c) => {
     .bind(...ids)
     .all<GoalRow>()
   const custom = await customActivities(c.env, ids)
+  const teamed = new Set((await myTeams(c.env, u.id)).flatMap((t) => [t.a_goal, t.b_goal]))
   const friends = users.map((f) => {
     const now = localNow(new Date(), f.tz)
     return {
@@ -373,7 +583,7 @@ app.get('/api/friends', async (c) => {
         .filter((g) => g.user_id === f.id)
         .map((g) => {
           const v = goalView(g, now)
-          return { id: v.id, title: v.title, activity: v.activity, streak: v.streak, best: v.best, doneToday: v.doneToday, scheduledToday: v.scheduledToday, minsLeft: v.minsLeft }
+          return { id: v.id, title: v.title, activity: v.activity, teamed: teamed.has(v.id), streak: v.streak, best: v.best, doneToday: v.doneToday, scheduledToday: v.scheduledToday, minsLeft: v.minsLeft }
         })
     }
   })
@@ -506,8 +716,37 @@ export async function nagAll(env: Env, date = new Date()): Promise<{ nags: numbe
     return friendNames.get(userId)!
   }
 
-  let nags = 0
+  // active team-ups: who's the partner on each goal, and have they done theirs today?
+  const { results: teams } = await env.DB.prepare(
+    `SELECT t.*, ua.tz AS a_tz, ua.name AS a_name, ub.tz AS b_tz, ub.name AS b_name FROM teams t
+     JOIN users ua ON ua.id = t.a_user JOIN users ub ON ub.id = t.b_user WHERE t.status = 'active'`
+  ).all<TeamRow & { a_tz: string; a_name: string; b_tz: string; b_name: string }>()
+  const partnerOf = new Map<string, { name: string; day: string | null; streak: number }>()
   let lost = 0
+  for (const t of teams) {
+    const today = localNow(date, t.a_tz).day
+    if (teamBroken(t, today)) {
+      const failed = !!t.length
+      await env.DB.prepare(failed ? "UPDATE teams SET status = 'failed' WHERE id = ?" : 'UPDATE teams SET streak = 0, last_day = NULL, start_day = ? WHERE id = ?')
+        .bind(...(failed ? [t.id] : [today, t.id]))
+        .run()
+      for (const [uid, other] of [
+        [t.a_user, t.b_name],
+        [t.b_user, t.a_name]
+      ]) {
+        const note = failed ? { title: '💔 Challenge failed', body: `You and ${other} missed a day. Team up again from Buddies!` } : { title: `💔 Team streak with ${other} broke`, body: 'Start a new one today!' }
+        await pushToUser(env, uid, { ...note, url: '/', tag: `team-${t.id}` })
+        await emit(env, uid, { type: 'streak', scopes: ['today'], text: `${note.title}. ${note.body}`, url: '/' })
+      }
+      lost++
+      if (failed) continue
+      t.streak = 0
+    }
+    partnerOf.set(t.a_goal, { name: t.b_name, day: t.b_day, streak: t.streak })
+    partnerOf.set(t.b_goal, { name: t.a_name, day: t.a_day, streak: t.streak })
+  }
+
+  let nags = 0
   for (const g of results) {
     const now = localNow(date, g.tz)
     if (g.streak > 0 && effectiveStreak(g, now) === 0 && g.lost_day !== now.day) {
@@ -537,7 +776,8 @@ export async function nagAll(env: Env, date = new Date()): Promise<{ nags: numbe
     const names = await friendsOf(g.user_id)
     const seed = Math.floor(date.getTime() / 60000)
     const friend = names.length ? names[seed % names.length] : null
-    const msg = nagMessage(g.title, due, effectiveStreak(g, now), friend, seed)
+    const team = partnerOf.get(g.id)
+    const msg = team ? teamNag(g.title, due, team.name, team.day === now.day, team.streak, seed) : nagMessage(g.title, due, effectiveStreak(g, now), friend, seed)
     const left = stepsLeft(g, now.day)
     if (left.length) msg.body += ` Still left: ${left.join(', ')}.`
     await pushToUser(env, g.user_id, { ...msg, url: `/?goal=${g.id}`, tag: `nag-${g.id}` })

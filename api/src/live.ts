@@ -5,7 +5,7 @@ import type { Env } from './env'
 // `text`/`url` (optional) become a tappable toast, `from` is the client that caused it (so it can skip its own echo).
 export type Scope = 'today' | 'me' | 'friends' | 'feed'
 export interface LiveEvent {
-  type: 'friend' | 'cheer' | 'poke' | 'checkin' | 'nag' | 'streak' | 'sync'
+  type: 'friend' | 'cheer' | 'poke' | 'checkin' | 'nag' | 'streak' | 'team' | 'sync'
   scopes: Scope[]
   text?: string
   url?: string

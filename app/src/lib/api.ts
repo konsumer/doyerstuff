@@ -98,6 +98,41 @@ export interface User {
   level: Level
   gems: number
   freezes: number
+  chestProgress: number
+  chestEvery: number
+}
+
+export interface Team {
+  id: string
+  status: 'pending' | 'active'
+  incoming: boolean
+  length: number | null
+  streak: number
+  best: number
+  partner: { id: string; name: string; color: string }
+  myGoal: string
+  partnerGoal: string
+  meDone: boolean
+  partnerDone: boolean
+}
+
+export interface Invite extends Team {
+  goalTitle: string
+}
+
+export interface ChestPrize {
+  gems: number
+  freeze: boolean
+  rarity: 'common' | 'rare' | 'epic' | 'legendary'
+}
+
+export interface TeamResult {
+  partner: string
+  teamDay: boolean
+  streak: number
+  length: number | null
+  finished: boolean
+  bonus: number
 }
 
 export interface Goal {
@@ -119,6 +154,7 @@ export interface Goal {
   remind: 'nag' | 'once'
   remindLead: number
   minsLeft: number | null
+  team: Team | null
 }
 
 export interface CustomActivity {
@@ -139,6 +175,8 @@ export interface CheckinResult {
   gems: number
   levelUp: boolean
   checkinId: string
+  chest: ChestPrize | null
+  teams: TeamResult[]
   user: User
 }
 
@@ -146,6 +184,7 @@ export interface FriendGoal {
   id: string
   title: string
   activity: string
+  teamed: boolean
   streak: number
   best: number
   doneToday: boolean

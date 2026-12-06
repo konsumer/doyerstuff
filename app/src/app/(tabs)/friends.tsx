@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard'
-import { useFocusEffect } from 'expo-router'
+import { router, useFocusEffect } from 'expo-router'
 import { createElement, useCallback, useState } from 'react'
 import { Image, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -171,6 +171,19 @@ export default function Friends() {
                   </T>
                   <T size={14}>{g.doneToday ? '✅' : g.scheduledToday ? '⏳' : '😴'}</T>
                   <Flame n={g.streak} size={15} dim={!g.doneToday} />
+                  {g.teamed ? (
+                    <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, backgroundColor: wash(C.green, 0.15) }}>
+                      <T weight='black' size={12} color={C.greenDark}>
+                        🤝 Team
+                      </T>
+                    </View>
+                  ) : (
+                    <Pressable onPress={() => router.push(`/team/${g.id}`)} hitSlop={6} style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, borderWidth: 2, borderColor: C.green }}>
+                      <T weight='black' size={12} color={C.green}>
+                        🤝 Team up
+                      </T>
+                    </Pressable>
+                  )}
                 </View>
               ))}
             </Card>

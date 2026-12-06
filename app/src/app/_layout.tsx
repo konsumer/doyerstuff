@@ -48,6 +48,7 @@ export default function Root() {
           <Stack.Screen name='goal/[id]' options={{ presentation: 'modal' }} />
           <Stack.Screen name='activity/new' options={{ presentation: 'modal' }} />
           <Stack.Screen name='shop' options={{ presentation: 'modal' }} />
+          <Stack.Screen name='team/[goal]' options={{ presentation: 'modal' }} />
         </Stack>
       </LiveProvider>
     </SessionProvider>

@@ -35,6 +35,14 @@ Run the nag cron by hand: `curl "http://localhost:8787/__scheduled?cron=*/5+*+*+
 
 Each goal has days of the week and an optional deadline. Nags start 6 hours before the deadline (a 10 PM deadline starts at 4 PM) and get denser and more dramatic: every hour, then every 30 min, then 15, 10 and 5 minutes before. Doy's face goes from happy to worried to angry to panicked. Messages name a random buddy ("Don't let Josh down!"). Goals with no deadline are nagged as if due at 9:30 PM and must be done by midnight. Goals can instead be set to **Just once**: a single friendly heads-up 5–60 minutes before the time, which suits things like bedtime, a retainer or meds (those presets default to it). All of this is in `api/src/logic.ts`.
 
+### Team-ups
+
+On the Buddies tab, tap **🤝 Team up** on a buddy's goal. You pick a 7, 14 or 30-day challenge or no end, and either get your own copy of their goal or link one you already have. Once they say yes, every scheduled day you **both** check in is a team day: +5 💎 each, and the team streak grows. Nags name your partner and know whether they've already done theirs ("Josh already did theirs ✅ Your turn!"). Your partner hears right away when you finish your part. Missing a day resets the team streak, and a time-boxed challenge fails. Finishing a challenge pays 5 💎 per day each, plus a big treasure chest.
+
+### Treasure chests
+
+Every 5 check-ins earns a treasure chest you tap to open. The prize is random: usually 10–30 💎, sometimes a streak freeze, rarely 50 or a 150 💎 jackpot. Big chests from finished team challenges have better odds. Prizes are rolled on the server (`rollChest` in `api/src/logic.ts`), so the odds are easy to tweak.
+
 ### Live updates
 
 The app keeps a WebSocket open to `/api/live`. Each user has an `Inbox` Durable Object (`api/src/live.ts`) that holds their connections (hibernating, so idle sockets cost nothing). New buddies, cheers, pokes, friends checking in, nags and streak changes show up instantly as a Doy toast, and your other devices refresh when you change something. Push notifications still cover the times the app is closed.

@@ -11,7 +11,7 @@ import { C } from './theme'
 
 export type Scope = 'today' | 'me' | 'friends' | 'feed'
 export interface LiveEvent {
-  type: 'friend' | 'cheer' | 'poke' | 'checkin' | 'nag' | 'streak' | 'sync'
+  type: 'friend' | 'cheer' | 'poke' | 'checkin' | 'nag' | 'streak' | 'team' | 'sync'
   scopes: Scope[]
   text?: string
   url?: string
@@ -34,7 +34,7 @@ export function useLiveStatus() {
   return useContext(Ctx).connected
 }
 
-const MOODS: Record<LiveEvent['type'], Mood> = { friend: 'happy', cheer: 'party', poke: 'worried', checkin: 'happy', nag: 'worried', streak: 'sad', sync: 'normal' }
+const MOODS: Record<LiveEvent['type'], Mood> = { friend: 'happy', cheer: 'party', poke: 'worried', checkin: 'happy', nag: 'worried', streak: 'sad', team: 'party', sync: 'normal' }
 
 // One websocket per signed-in app. Reconnects with backoff, pings to stay alive, reconnects when the app comes back.
 export function LiveProvider({ children }: { children: React.ReactNode }) {

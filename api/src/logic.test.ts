@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyCheckin, canRepair, effectiveStreak, repair, resolveLoss, levelFor, localNow, nagDue, nagMessage, prevScheduled, proofRequired, type GoalState, type LocalNow } from './logic'
+import { applyCheckin, canRepair, effectiveStreak, repair, resolveLoss, levelFor, localNow, nagDue, nagMessage, prevScheduled, proofRequired, rollChest, teamBroken, teamCheckin, teamNag, CHEST_EVERY, type GoalState, type LocalNow, type TeamState } from './logic'
 
 const EVERY = 127
 const WEEKDAYS = 0b0111110
@@ -176,5 +176,50 @@ describe('one-shot reminders', () => {
     const m = nagMessage('get in bed on time', { slot: 15, minsLeft: 15, level: 1, once: true }, 4, null, 0)
     expect(m.body).toContain('15 minutes')
     expect(m.title).not.toContain('🚨')
+  })
+})
+
+describe('team-ups', () => {
+  const team = (over: Partial<TeamState> = {}): TeamState => ({ days: 127, streak: 0, best: 0, last_day: null, length: null, a_day: null, b_day: null, start_day: '2026-12-01', ...over })
+  it('counts a team day only when both did it', () => {
+    const one = teamCheckin(team(), 'a', '2026-12-05')
+    expect(one.teamDay).toBe(false)
+    const both = teamCheckin({ ...team(), ...one }, 'b', '2026-12-05')
+    expect(both).toMatchObject({ teamDay: true, streak: 1, last_day: '2026-12-05' })
+  })
+  it('extends on consecutive days and resets after a gap', () => {
+    const t = team({ streak: 3, best: 3, last_day: '2026-12-04', a_day: '2026-12-05' })
+    expect(teamCheckin(t, 'b', '2026-12-05').streak).toBe(4)
+    expect(teamCheckin({ ...t, last_day: '2026-12-02' }, 'b', '2026-12-05').streak).toBe(1)
+  })
+  it('finishes a challenge', () => {
+    const t = team({ length: 7, streak: 6, best: 6, last_day: '2026-12-04', a_day: '2026-12-05' })
+    expect(teamCheckin(t, 'b', '2026-12-05').finished).toBe(true)
+  })
+  it('notices a missed day', () => {
+    expect(teamBroken(team({ streak: 2, last_day: '2026-12-04' }), '2026-12-05')).toBe(false)
+    expect(teamBroken(team({ streak: 2, last_day: '2026-12-03' }), '2026-12-05')).toBe(true)
+    expect(teamBroken(team({ length: 7, start_day: '2026-12-04' }), '2026-12-05')).toBe(true)
+    expect(teamBroken(team({ length: 7, start_day: '2026-12-05' }), '2026-12-05')).toBe(false)
+  })
+  it('names the partner in nags', () => {
+    const n = { slot: 30, minsLeft: 30, level: 2 }
+    const m = teamNag('practice drums', n, 'Josh', true, 3, 0)
+    expect(m.title + m.body).toContain('Josh')
+  })
+})
+
+describe('treasure chests', () => {
+  it('rolls from the whole table', () => {
+    expect(rollChest(0)).toMatchObject({ gems: 10, rarity: 'common' })
+    expect(rollChest(0.999).rarity).toBe('legendary')
+    expect(rollChest(0.999, true).gems).toBe(250)
+    expect(CHEST_EVERY).toBeGreaterThan(1)
+  })
+  it('pays out sensibly on average', () => {
+    let gems = 0
+    for (let i = 0; i < 1000; i++) gems += rollChest(i / 1000).gems
+    expect(gems / 1000).toBeGreaterThan(15)
+    expect(gems / 1000).toBeLessThan(40)
   })
 })
