@@ -3,6 +3,8 @@
 #   which installed apps download in the background.
 # - Native parts changed: build a new APK on this runner (no EAS build credits) and attach it to a GitHub
 #   release tagged android-<fingerprint>. Installed apps see it and offer the download.
+# - Run it by hand with "apk" checked to rebuild the APK anyway (e.g. so new installs start with the latest code);
+#   it replaces the APK on the existing release.
 # Needs the EXPO_TOKEN secret (expo.dev → Account settings → Access tokens).
 name: Android
 
@@ -11,6 +13,11 @@ on:
     branches: [main]
     paths: ['app/**', '.github/workflows/android.yml']
   workflow_dispatch:
+    inputs:
+      apk:
+        description: Build the APK even if native parts are unchanged
+        type: boolean
+        default: false
 
 concurrency:
   group: android
@@ -60,26 +67,35 @@ jobs:
           fp=$(npx expo-updates runtimeversion:resolve --platform android | node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).runtimeVersion)')
           echo "runtime=$fp" >> "$GITHUB_OUTPUT"
           echo "tag=android-${fp:0:12}" >> "$GITHUB_OUTPUT"
-          if gh release view "android-${fp:0:12}" > /dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+          exists=false; gh release view "android-${fp:0:12}" > /dev/null 2>&1 && exists=true
+          build=true; [ "$exists" = true ] && [ "${{ inputs.apk }}" != true ] && build=false
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
       - name: Over-the-air update
-        if: steps.fp.outputs.exists == 'true'
+        if: steps.fp.outputs.build == 'false'
         run: |
           msg="${COMMIT_MESSAGE:-Manual update}"
           eas update --channel main --platform android --message "${msg%%$'\n'*}" --non-interactive
 
       - uses: actions/setup-java@v4
-        if: steps.fp.outputs.exists == 'false'
+        if: steps.fp.outputs.build == 'true'
         with:
           distribution: temurin
           java-version: 17
 
       - name: Build APK
-        if: steps.fp.outputs.exists == 'false'
+        if: steps.fp.outputs.build == 'true'
         run: eas build --platform android --profile preview --local --non-interactive --output doyer.apk
 
+      - name: Replace APK on existing release
+        if: steps.fp.outputs.build == 'true' && steps.fp.outputs.exists == 'true'
+        run: |
+          gh release upload "${{ steps.fp.outputs.tag }}" doyer.apk --clobber
+          gh release edit "${{ steps.fp.outputs.tag }}" --title "Doyer for Android ($(date -u +%Y-%m-%d))"
+
       - name: Release APK
-        if: steps.fp.outputs.exists == 'false'
+        if: steps.fp.outputs.build == 'true' && steps.fp.outputs.exists == 'false'
         run: |
           gh release create "${{ steps.fp.outputs.tag }}" doyer.apk \
             --title "Doyer for Android ($(date -u +%Y-%m-%d))" \
